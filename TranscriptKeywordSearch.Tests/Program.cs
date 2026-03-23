@@ -15,7 +15,9 @@ namespace TranscriptKeywordSearch.Tests
         private static int Main()
         {
             RunTest("ParseKeywords trims and deduplicates", ParseKeywords_TrimsAndDeduplicates);
+            RunTest("ParseKeywords rejects wildcard-only pattern", ParseKeywords_RejectsWildcardOnlyPattern);
             RunTest("ExpandKeywords supports enabled bidirectional synonyms", ExpandKeywords_SupportsEnabledBidirectionalSynonyms);
+            RunTest("FindMatches supports wildcard within ten characters", FindMatches_SupportsWildcardWithinTenCharacters);
             RunTest("Execute counts repeated matches and maps source keyword", Execute_CountsRepeatedMatchesAndMapsSourceKeyword);
             RunTest("GroupByFile keeps one header per file", GroupByFile_KeepsOneHeaderPerFile);
             RunTest("HtmlReportBuilder outputs grouped report with red highlight", HtmlReportBuilder_OutputsGroupedReportWithRedHighlight);
@@ -48,6 +50,14 @@ namespace TranscriptKeywordSearch.Tests
             AssertSequenceEqual(new[] { "理專", "開戶" }, keywords, "關鍵字解析結果不正確。");
         }
 
+        private static void ParseKeywords_RejectsWildcardOnlyPattern()
+        {
+            AssertThrows<SearchValidationException>(
+                () => SearchEngine.ParseKeywords("* || 理專"),
+                "模糊搜尋關鍵字不可只包含 *。",
+                "未正確拒絕只有 * 的模糊搜尋條件。");
+        }
+
         private static void ExpandKeywords_SupportsEnabledBidirectionalSynonyms()
         {
             List<SynonymRule> rules = new List<SynonymRule>
@@ -72,6 +82,20 @@ namespace TranscriptKeywordSearch.Tests
             AssertSequenceEqual(new[] { "理專", "理財專員", "理財人員" }, expanded, "同義詞展開結果不正確。");
             AssertTrue(expansionMap.ContainsKey("理專"), "展開映射缺少理專。");
             AssertSequenceEqual(new[] { "理財專員" }, expansionMap["理專"], "來源關鍵字映射不正確。");
+        }
+
+        private static void FindMatches_SupportsWildcardWithinTenCharacters()
+        {
+            List<SearchEngine.MatchHit> hits = SearchEngine.FindMatches(
+                "理專|理財專|理1234567890專|理12345678901專",
+                new List<string> { "理*專" });
+
+            AssertEqual(3, hits.Count, "模糊搜尋命中次數不正確。");
+            AssertSequenceEqual(
+                new[] { "理專", "理財專", "理1234567890專" },
+                hits.Select(hit => hit.MatchedText),
+                "模糊搜尋應只命中 0 到 10 個字內的結果。");
+            AssertTrue(hits.All(hit => hit.SearchKeyword == "理*專"), "模糊搜尋的來源查詢詞不正確。");
         }
 
         private static void Execute_CountsRepeatedMatchesAndMapsSourceKeyword()
@@ -263,6 +287,26 @@ namespace TranscriptKeywordSearch.Tests
                     throw new InvalidOperationException(message + " Difference at index " + i + ". Expected: " + expectedArray[i] + ", Actual: " + actualArray[i]);
                 }
             }
+        }
+
+        private static void AssertThrows<TException>(Action action, string expectedMessage, string failureMessage)
+            where TException : Exception
+        {
+            try
+            {
+                action();
+            }
+            catch (TException ex)
+            {
+                if (!string.Equals(expectedMessage, ex.Message, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException(failureMessage + " 錯誤訊息不符。Expected: " + expectedMessage + ", Actual: " + ex.Message);
+                }
+
+                return;
+            }
+
+            throw new InvalidOperationException(failureMessage + " 未拋出預期例外。");
         }
     }
 }

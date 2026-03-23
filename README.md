@@ -1,12 +1,14 @@
 ﻿# 錄音文字檔關鍵字搜尋工具
 
-本專案為 `C# Windows Forms` 桌面工具，用於遞迴搜尋資料夾中的 `.txt` 錄音文字檔，支援 `synonyms.json` 同義詞展開，並同時輸出畫面文字結果與 HTML 報表。
+本專案為 `C# Windows Forms` 桌面工具，用於遞迴搜尋資料夾中的 `.txt` 錄音文字檔，支援 `synonyms.json` 同義詞展開、`*` 萬用字元模糊搜尋，並同時輸出畫面文字結果與 HTML 報表。
 
 詳細規格請參考 [實作規格書.md](./實作規格書.md)。
 
 ## 功能摘要
 
 - 支援以 `||` 分隔多個關鍵字
+- 支援以 `*` 作為模糊搜尋萬用字元，例如 `理*專`
+- `*` 代表 `0` 到 `10` 個字元
 - 遞迴掃描指定資料夾及其子資料夾中的 `.txt`
 - 支援 `enabled = true` 的同義詞群組雙向展開
 - 同一檔案內的重複命中會逐筆列出
@@ -61,9 +63,10 @@ TranscriptKeywordSearch\bin\Release\TranscriptKeywordSearch.exe
 
 1. 啟動 `TranscriptKeywordSearch.exe`
 2. 在 `關鍵字` 輸入查詢詞，多個關鍵字以 `||` 分隔
-3. 選擇 `資料夾路徑`
-4. 如需同義詞規則，選擇 `同義詞 JSON`
-5. 按下 `開始搜尋`
+3. 可直接輸入模糊搜尋，例如 `理*專`
+4. 選擇 `資料夾路徑`
+5. 如需同義詞規則，選擇 `同義詞 JSON`
+6. 按下 `開始搜尋`
 
 補充：
 
@@ -96,6 +99,18 @@ TranscriptKeywordSearch\bin\Release\TranscriptKeywordSearch.exe
 
 - 查詢 `理專`，可命中 `理財專員`
 - 查詢 `理財專員`，也可命中 `理專`
+
+## 模糊搜尋
+
+模糊搜尋使用 `*` 作為萬用字元。
+
+規則：
+
+- `*` 代表 `0` 到 `10` 個字元
+- 可與一般文字混用，例如 `理*專`
+- `理*專` 可命中 `理專`、`理財專`、`理1234567890專`
+- 若 `理` 與 `專` 中間超過 `10` 個字元，則不命中
+- 不能只輸入 `*`，例如單獨輸入 `*` 會直接報錯
 
 ## 搜尋結果輸出
 
@@ -155,6 +170,7 @@ HTML 報表特性：
 
 - 關鍵字解析與去重
 - `enabled` 同義詞群組的雙向展開
+- `*` 模糊搜尋與 10 字限制
 - 重複命中次數統計
 - 依檔案分組的文字 log 輸出
 - HTML 報表的分組、連結與紅字高亮
@@ -171,12 +187,14 @@ powershell -ExecutionPolicy Bypass -File .\TranscriptKeywordSearch.Tests\run-tes
 
 ```text
 [PASS] ParseKeywords trims and deduplicates
+[PASS] ParseKeywords rejects wildcard-only pattern
 [PASS] ExpandKeywords supports enabled bidirectional synonyms
+[PASS] FindMatches supports wildcard within ten characters
 [PASS] Execute counts repeated matches and maps source keyword
 [PASS] GroupByFile keeps one header per file
 [PASS] HtmlReportBuilder outputs grouped report with red highlight
 
-Passed: 5
+Passed: 7
 Failed: 0
 ```
 
@@ -189,7 +207,7 @@ TranscriptKeywordSearch.Tests\bin\Release\TranscriptKeywordSearch.Tests.exe
 ## 注意事項
 
 - 本版僅支援 `.txt` 搜尋
-- 本版不支援 AND / NOT / Regex / 模糊搜尋
+- 本版不支援 AND / NOT / Regex
 - 個別檔案讀取失敗不會中止整體搜尋
 - 若 `TranscriptKeywordSearch.exe` 正在執行中，重新 build 可能因檔案被占用而失敗
 - unit test 目前聚焦核心搜尋邏輯，不包含 WinForms UI 自動化測試

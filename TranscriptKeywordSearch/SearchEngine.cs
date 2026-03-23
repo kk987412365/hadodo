@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace TranscriptKeywordSearch
@@ -10,6 +11,7 @@ namespace TranscriptKeywordSearch
     internal static class SearchEngine
     {
         private static readonly StringComparer Comparer = StringComparer.OrdinalIgnoreCase;
+        private const int MaxWildcardLength = 10;
         private static readonly Encoding[] CandidateEncodings = CreateCandidateEncodings();
 
         public static SearchResponse Execute(SearchRequest request)
@@ -50,6 +52,11 @@ namespace TranscriptKeywordSearch
             if (keywords.Count == 0)
             {
                 throw new SearchValidationException("關鍵字解析後為空，請重新輸入。");
+            }
+
+            foreach (string keyword in keywords)
+            {
+                ValidateKeywordPattern(keyword);
             }
 
             return keywords;
@@ -254,26 +261,73 @@ namespace TranscriptKeywordSearch
             for (int keywordOrder = 0; keywordOrder < keywords.Count; keywordOrder++)
             {
                 string keyword = keywords[keywordOrder];
-                int searchStartIndex = 0;
+                List<MatchHit> keywordHits = IsWildcardKeyword(keyword)
+                    ? FindWildcardMatches(content, keyword, keywordOrder)
+                    : FindLiteralMatches(content, keyword, keywordOrder);
 
-                while (searchStartIndex < content.Length)
-                {
-                    int position = content.IndexOf(keyword, searchStartIndex, StringComparison.OrdinalIgnoreCase);
-
-                    if (position < 0)
-                    {
-                        break;
-                    }
-
-                    hits.Add(new MatchHit(keyword, position, keywordOrder));
-                    searchStartIndex = position + 1;
-                }
+                hits.AddRange(keywordHits);
             }
 
             return hits
                 .OrderBy(hit => hit.Index)
                 .ThenBy(hit => hit.Order)
                 .ToList();
+        }
+
+        private static List<MatchHit> FindLiteralMatches(string content, string keyword, int keywordOrder)
+        {
+            List<MatchHit> hits = new List<MatchHit>();
+            int searchStartIndex = 0;
+
+            while (searchStartIndex < content.Length)
+            {
+                int position = content.IndexOf(keyword, searchStartIndex, StringComparison.OrdinalIgnoreCase);
+
+                if (position < 0)
+                {
+                    break;
+                }
+
+                string matchedText = content.Substring(position, keyword.Length);
+                hits.Add(new MatchHit(keyword, matchedText, position, keywordOrder));
+                searchStartIndex = position + 1;
+            }
+
+            return hits;
+        }
+
+        private static List<MatchHit> FindWildcardMatches(string content, string keyword, int keywordOrder)
+        {
+            List<MatchHit> hits = new List<MatchHit>();
+            Regex regex = BuildWildcardRegex(keyword);
+            int searchStartIndex = 0;
+
+            while (searchStartIndex < content.Length)
+            {
+                Match match = regex.Match(content, searchStartIndex);
+
+                if (!match.Success)
+                {
+                    break;
+                }
+
+                if (match.Length == 0)
+                {
+                    searchStartIndex = match.Index + 1;
+                    continue;
+                }
+
+                hits.Add(new MatchHit(keyword, match.Value, match.Index, keywordOrder));
+                searchStartIndex = match.Index + 1;
+            }
+
+            return hits;
+        }
+
+        private static Regex BuildWildcardRegex(string keyword)
+        {
+            string pattern = Regex.Escape(keyword).Replace("\\*", "[^\\r\\n]{0," + MaxWildcardLength + "}?");
+            return new Regex(pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         }
 
         private static SearchResultItem BuildResultItem(
@@ -287,26 +341,26 @@ namespace TranscriptKeywordSearch
             result.SequenceNumber = sequenceNumber;
             result.FileName = Path.GetFileName(filePath);
             result.FilePath = filePath;
-            result.MatchedKeyword = hit.Keyword;
-            result.SourceKeywords = MapMatchToSourceKeywords(hit.Keyword, expansionMap);
+            result.MatchedKeyword = hit.MatchedText;
+            result.SourceKeywords = MapMatchToSourceKeywords(hit.SearchKeyword, expansionMap);
             result.MatchIndex = hit.Index;
 
-            FillSnippetParts(result, content, hit.Index, hit.Keyword.Length);
+            FillSnippetParts(result, content, hit.Index, hit.MatchedText.Length);
             return result;
         }
 
         private static List<string> MapMatchToSourceKeywords(
-            string match,
+            string searchKeyword,
             Dictionary<string, List<string>> expansionMap)
         {
             List<string> mappedKeywords;
 
-            if (expansionMap.TryGetValue(match, out mappedKeywords))
+            if (expansionMap.TryGetValue(searchKeyword, out mappedKeywords))
             {
                 return new List<string>(mappedKeywords);
             }
 
-            return new List<string> { match };
+            return new List<string> { searchKeyword };
         }
 
         private static void FillSnippetParts(SearchResultItem result, string content, int matchIndex, int matchLength)
@@ -555,6 +609,26 @@ namespace TranscriptKeywordSearch
             return results;
         }
 
+        private static void ValidateKeywordPattern(string keyword)
+        {
+            if (!IsWildcardKeyword(keyword))
+            {
+                return;
+            }
+
+            string literalPart = keyword.Replace("*", string.Empty).Trim();
+
+            if (literalPart.Length == 0)
+            {
+                throw new SearchValidationException("模糊搜尋關鍵字不可只包含 *。");
+            }
+        }
+
+        private static bool IsWildcardKeyword(string keyword)
+        {
+            return keyword.IndexOf('*') >= 0;
+        }
+
         private static Encoding[] CreateCandidateEncodings()
         {
             return new[]
@@ -584,14 +658,17 @@ namespace TranscriptKeywordSearch
 
         public sealed class MatchHit
         {
-            public MatchHit(string keyword, int index, int order)
+            public MatchHit(string searchKeyword, string matchedText, int index, int order)
             {
-                Keyword = keyword;
+                SearchKeyword = searchKeyword;
+                MatchedText = matchedText;
                 Index = index;
                 Order = order;
             }
 
-            public string Keyword { get; private set; }
+            public string SearchKeyword { get; private set; }
+
+            public string MatchedText { get; private set; }
 
             public int Index { get; private set; }
 
@@ -599,3 +676,4 @@ namespace TranscriptKeywordSearch
         }
     }
 }
+
